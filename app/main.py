@@ -3,6 +3,8 @@ import streamlit as st
 from rembg import remove
 from PIL import Image
 from io import BytesIO
+from app.photo_features import featurize_photo
+from ml.compatibility import predict_compatibility
 
 # Configure the application title and navigation
 st.set_page_config(page_title="Closet Compatibility Recommender", page_icon="👕")
@@ -56,37 +58,145 @@ if mode == "My Closet":
         
         # Add dropdown menu with selections Top, Bottom, Shoes, Outerwear, and Accessory (for now)
         category = st.selectbox("Select a clothing category", ["Top", "Bottom", "Shoes", "Outerwear", "Accessory"])
+
+        # let user describe the clothing item for TF-IDF extraction
+        clothing_description = st.text_input(
+            "Clothing Description", placeholder= "Example: Blue denim jacket"
+        )
         st.write(f"Selected category: {category}")
 
         if st.button("Add to Closet"):
-            clothing_item = {
-                "name": user_uploaded_file.name,
-                "category": category,
-                "image": (
+            
+            if not clothing_description.strip():
+                st.warning("Please enter a clothing description")
+            else:
+                saved_image =(
                     st.session_state.processed_image
                     if st.session_state.get("processed_file_id") == user_uploaded_file.file_id
-                    else user_uploaded_file.getvalue())
-            }
+                    else user_uploaded_file.getvalue()
+                )
 
-            st.session_state.closet.append(clothing_item)
-            st.success("Clothing item added to your closet!")
+                original_image = Image.open(
+                    BytesIO(user_uploaded_file.getvalue())
+                ).convert("RGB")
+
+                # Generate ML features using ResNet-50 and TF-IDF
+                with st.spinner("Getting clothing features"):
+                    ml_features = featurize_photo(
+                        original_image,
+                        clothing_description
+                    )
+
+                # Save clothing item and its ML features
+                clothing_item = {
+                    "name": user_uploaded_file.name,
+                    "category": category,
+                    "description": clothing_description,
+                    "image": saved_image,
+                    "features": ml_features
+                }
+
+                st.session_state.closet.append(clothing_item)
+                st.success("Clothing item added to your closet!")
         
-        st.subheader("Your Wardrobe")
-        if len(st.session_state.closet) == 0:
-            st.info("Your closet is empty!")
-        else:
-            columns = st.columns(3)
+    st.subheader("Your Wardrobe")
+    if len(st.session_state.closet) == 0:
+        st.info("Your closet is empty!")
+    else:
+        columns = st.columns(3)
 
-            for index, item in enumerate(st.session_state.closet):
-                with columns[index % 3]:
-                    st.image(item["image"], width= "stretch")
-                    st.write(item["name"])
-                    st.caption(item["category"])
+        for index, item in enumerate(st.session_state.closet):
+            with columns[index % 3]:
+                st.image(item["image"], width= "stretch")
+                st.write(item["name"])
+                st.caption(item["category"])
 
-                    if st.button("Remove", key=f"remove_{index}"):
-                        st.session_state.closet.pop(index)
-                        st.rerun()
+                if st.button("Remove", key=f"remove_{index}"):
+                    st.session_state.closet.pop(index)
+                    st.rerun()
+    st.subheader("Check For Clothing Compatibility")
 
+    # Only use clothing items that have ML features
+    ready_items = [
+        (index, item)
+        for index, item in enumerate(st.session_state.closet)
+        if "features" in item
+    ]
+
+    if len(ready_items) < 2:
+        st.info("Add at least two clothing items with description to compare them")
+    else:
+        # Create readable names for the dropdown menus
+        item_options = {
+            f"{index+1}. {item['name']} ({item['category']})": index
+            for index, item in ready_items
+        }
+
+        first_item = st.selectbox(
+            "Select the first clothing item",
+            options = list(item_options.keys()),
+            key = "compact_first"
+        )
+
+        second_item = st.selectbox(
+            "Select the second clothing item",
+            options = list(item_options.keys()),
+            index=1,
+            key = "compact_second"
+        )
+
+        if st.button("Check Compatibility!"):
+            first_index = item_options[first_item]
+            second_index = item_options[second_item]
+            if first_index == second_index:
+                st.warning("Please pick two different clothing items.")
+            else:
+                item_a = st.session_state.closet[first_index]
+                item_b = st.session_state.closet[second_index]
+
+                # compatibility model in use
+                with st.spinner("Calculating compatibility"):
+                    score = predict_compatibility(
+                        item_a["features"],
+                        item_b["features"]
+                    )
+                st.metric(
+                    "Predicted Compatibility",
+                    f"{score * 100:.2f}%"
+                )
+    st.subheader("Your Wardrobe")
+    st.subheader("Check For Clothing Compatibility")
+    st.subheader("Build an outfit")
+
+    if len(st.session_state.closet) == 0:
+        st.info("Add clothing items to your closet to build an outfit")
+    else:
+        # create a list of clothing items for the dropdown
+        outfit_options = {
+            f"{index + 1}. {item['name']} ({item['category']})": index
+            for index, item in enumerate(st.session_state.closet)
+        }
+
+        selected_name = st.selectbox(
+            "Choose an item to build an outfit around",
+            options = list(outfit_options.keys()),
+            key="outfit_selected"
+        )
+
+        selected_index = outfit_options[selected_name]
+        selected_item = st.session_state.closet[selected_index]
+
+        # Preview the selected clothing item
+        st.image(
+            selected_item["image"],
+            caption=selected_item["category"],
+            width=250
+        )
+
+        if st.button("Generate Outfits"):
+            st.info(
+                "Outfit-search algorithm yet to be integrated"
+            )
 # ________________________________________________________________________________________________________________________
 
 else:
