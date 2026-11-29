@@ -217,6 +217,13 @@ else:
                                       ["Top", "Bottom", "Shoes", "Outerwear", "Accessory"],
                                       key = "shopping_category"
                                       )
+
+        shopping_description = st.text_input(
+            "Clothing Description", 
+            placeholder="Example: Black denim jeans",
+            key="shopping_description"
+        )
+        
         clothing_price = st.number_input(
             "Price of the item ($)",
             min_value=0.0,
@@ -240,27 +247,67 @@ else:
                 width = 300
             )
     if st.button("Evaluate Item", key="evaluate_shopping"):
-        if len(st.session_state.get("closet", [])) == 0:
-            st.warning("It's empty in here! \nWhy not add some clothing in your closet before evaluating a purchase.")
+        if shopping_item is None:
+            st.warning("Upload an image first.")
+        elif not shopping_description.strip():
+            st.warning("Enter a clothing description.")
+        elif len(st.session_state.get("closet", [])) == 0:
+            st.warning("Add clothing to your closet first!")
         else:
             st.subheader("Purchase Evaluation")
             st.success("Closet ready for evaluation!")
+            shopping_image = Image.open(
+                BytesIO(shopping_item.getvalue())
+            ).convert("RGB")
+
+            with st.spinner("Analyzing the shopping item. Please wait..."):
+                shopping_features = featurize_photo(
+                    shopping_image,
+                    shopping_description
+                )
+            st.success("Shopping item features extracted successfully!")
+            compatibility_results = []
+
+            for item in st.session_state.closet:
+                if "features" not in item:
+                    continue
+                score = predict_compatibility(
+                    shopping_features,
+                    item["features"]
+                )
+
+                compatibility_results.append({
+                    "item": item,
+                    "score": score
+                })
+            compatibility_results.sort(
+                key = lambda result: result["score"],
+                reverse = True
+            )
+            shopping_features = featurize_photo(
+                shopping_image, shopping_description
+            )
 
             st.write("Versatility Score")
             st.info("PLACE HOLDER")
 
             st.write("Best Matching Items")
-            st.info("PLACE HOLDER")
-            closet_contents = st.session_state.get("closet", [])
-            if len(closet_contents) > 0:
+            if len(compatibility_results) == 0:
+                st.info("No Clothing items available for comparioson.")
+            else:
                 columns = st.columns(3)
+                for index, result in enumerate(compatibility_results):
+                    item = result["item"]
+                    score = result["score"]
 
-                for index, item in enumerate(closet_contents):
                     with columns[index % 3]:
                         st.image(item["image"], width = "stretch")
+                        st.write(item["description"])
                         st.caption(item["category"])
-            else:
-                st.info("No clothing items ready")
+                        st.metric(
+                            "Predicted Compatibility",
+                            f"{score * 100:.2f}%"
+                        )
 
             st.write("Similar clothing items already owned")
             st.info("PLACE HOLDER")
