@@ -3,8 +3,8 @@
 An AI outfit builder for the clothes you already own. The planned application recommends combinations from a personal wardrobe and evaluates how versatile a potential purchase would be.
 
 ## Team
-- James Ubiadas — dataset pipeline and feature extraction
-- Sam Ahorro — compatibility models, baselines, evaluation
+- Sam Ahorro — dataset pipeline and feature extraction
+- James Ubiadas — compatibility models, baselines, evaluation
 - Jose Polanco — constrained outfit search, versatility score
 - Andrew Nguyen — Streamlit UI and photo processing
 
