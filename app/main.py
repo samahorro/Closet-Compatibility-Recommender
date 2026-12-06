@@ -1,41 +1,24 @@
-# Streamlit provides the web interface for the application
+# ----------Imports and Application Setup----------
 import streamlit as st
-
-# Used to remove backgrounds from uploaded clothing images
 from rembg import remove
-
-# Used to open, convert, and process clothing images
 from PIL import Image
-
-# Handles image data in memory
 from io import BytesIO
-
-# featurize_photo = converts images and descriptiond into ML features
 from app.photo_features import featurize_photo
-
-# predict_compatibility = calculates predicted compatibility
 from ml.compatibility import predict_compatibility
 
-# Configure the application title and navigation
+# ----------Streamlit Page Configuration----------
 st.set_page_config(page_title="Closet Compatibility Recommender", page_icon="👕")
 st.title("Closet Compatibility Recommender")
 st.caption("AI outfit recommendations using items you already own")
 mode = st.sidebar.radio("Mode", ["My Closet", "Should I Buy This?"])
 
-# Load the U2-Net background-removal model
-# Streamlit caches the model so it does not need to reload
-# everytime a user interacts with the application
+# ----------Background Removal----------
 @st.cache_resource
 def load_bg_remover():
     from rembg import new_session
-
     # Create a background-removal session using U2-Net 
     return new_session("u2net")
 
-
-# Remove the background from an uploaded clothing image
-# The function receives raw image bytes and returns a PIL image
-# with a transparent background
 def remove_bg(image_bytes):
 
     # Reuse the cached background-removal model
@@ -48,25 +31,22 @@ def remove_bg(image_bytes):
     # RGBA preserves transparency using an alpha channel
     return Image.open(BytesIO(processed_bytes)).convert("RGBA")
 
+# ----------My Closet----------
 if mode == "My Closet":
     # Initialize user's wardrobe as empty
     # Streamlit session_state preserves the list across reruns,
     # but the items are not permanently saved to a database
+    # Session state keeps wardrobe items available between reruns, not permanetly
     if "closet" not in st.session_state:
         st.session_state.closet = []
     
     st.header("My Closet")
     st.write("Upload a photo of a clothing item you own")
 
-    # Allow user upload clothing image (JPG, JPEG, or PNG)
+    # ----------Clothing upload and background removal----------
     user_uploaded_file = st.file_uploader("Choose a clothing image", type=["jpg", "jpeg", "png"])
-
-    # Display preview of user's uploaded image
     if user_uploaded_file is not None:
         st.image(user_uploaded_file, caption="Uploaded clothing item", width=300)
-
-
-        # Process the uploaded photo and store the transparent PNG
         if st.button("Remove Background"):
             with st.spinner("Removing background. Please wait"):
 
@@ -87,27 +67,18 @@ if mode == "My Closet":
         if ("processed_image" in st.session_state and st.session_state.get("processed_file_id") == user_uploaded_file.file_id):
             st.image(st.session_state.processed_image, caption="Background successfully removed!", width=300)
         
-        # Orgainze clothing into categories that can later be used
-        # by the outfit-recommendation algorithm
+        # ----------Clothing Details----------
         category = st.selectbox("Select a clothing category", ["Top", "Bottom", "Shoes", "Outerwear", "Accessory"])
-
-        # Collect a text description of the clothing item
-        # The description is used by TF-IDF to generate text features
-        # for the compatibility model
         clothing_description = st.text_input(
             "Clothing Description", placeholder= "Example: Blue denim jacket"
         )
         st.write(f"Selected category: {category}")
 
-        # Add the uploaded clothing item to the user's wardrobe
+        # ----------Save Clothing and Extract ML Features----------
         if st.button("Add to Closet"):
-
-            # Require a description because ML model uses
-            # text features along with image features
             if not clothing_description.strip():
                 st.warning("Please enter a clothing description")
             else:
-
                 # Use the background-removed image if available
                 # Otherwise, save the original uploaded image 
                 saved_image =(
@@ -146,11 +117,10 @@ if mode == "My Closet":
 
                 # Confirm that the clothing item was added successfully
                 st.success("Clothing item added to your closet!")
-     
+
+    # ----------Wardrobe Gallery---------- 
     # Display all clothing items currently saved in the user's wardrobe   
     st.subheader("Your Wardrobe")
-
-    # Display message if wardrobe doesn't contain any items
     if len(st.session_state.closet) == 0:
         st.info("Your closet is empty!")
     else:
@@ -174,7 +144,7 @@ if mode == "My Closet":
                     # Rerun Streamlit to refresh the displayed wardrobe
                     st.rerun()
 
-    # Allow users to compare two clothing items in their wardrobe                
+    # ----------Clothing Compatibility Checker----------                
     st.subheader("Check For Clothing Compatibility")
 
     # Only use/include clothing items that have extracted ML features
@@ -195,22 +165,18 @@ if mode == "My Closet":
             for index, item in ready_items
         }
 
-        # Allow the user to select the first clothing item
         first_item = st.selectbox(
             "Select the first clothing item",
             options = list(item_options.keys()),
             key = "compact_first"
         )
 
-        # Allow the user to select the first clothing item
         second_item = st.selectbox(
             "Select the second clothing item",
             options = list(item_options.keys()),
             index=1,
             key = "compact_second"
         )
-
-
         if st.button("Check Compatibility!"):
 
             # Retrieve the wardrobe indexes of the selected items
@@ -239,11 +205,16 @@ if mode == "My Closet":
                     "Predicted Compatibility",
                     f"{score * 100:.2f}%"
                 )
+    
+    # ----------Wardrobe Gallery----------
     st.subheader("Your Wardrobe")
+
+    # ----------Clothing Compatibility Checker---------- 
     st.subheader("Check For Clothing Compatibility")
 
-    # Build an Outfit allows users to select an exisiting clothing item
-    # as the starting point for future outfit recommendations 
+# ----------Build an Outfit (UI Only - Search algorithm not integrated)
+    """ Build an Outfit allows users to select an exisiting clothing item
+        as the starting point for future outfit recommendations """
     st.subheader("Build an outfit")
 
     # User must have at least one clothing item in their wardrobe
@@ -268,7 +239,6 @@ if mode == "My Closet":
         selected_index = outfit_options[selected_name]
         selected_item = st.session_state.closet[selected_index]
 
-        # Preview the selected clothing item
         st.image(
             selected_item["image"],
             caption=selected_item["category"],
@@ -280,13 +250,15 @@ if mode == "My Closet":
                 "Outfit-search algorithm yet to be integrated"
             )
 else:
-    # SHould I buy This? allows users to evaluate a potential clothing
-    # purchase by comparing it with items already in their wardrobe
+# ----------Should I Buy This?----------    
+    """ Should I buy This? allows users to evaluate a potential clothing
+        purchase by comparing it with items already in their wardrobe"""
     st.header("Should I Buy This?")
     st.write("Upload a photo of a clothing item you're thinking about buying.")
 
-    # Allow users to upload a photograph of the potential purchase
-    # A unique key distinguishes this uploader from the My Closet uploader
+# ----------Shopping Item Upload and Processing----------
+    """ Allow users to upload a photograph of the potential purchase
+        A unique key distinguishes this uploader from the My Closet uploader"""
     shopping_item = st.file_uploader(
         "Pick a clocthing image", type=["jpg", "jpeg", "png"], key = "shopping_upload"
     )
@@ -299,8 +271,6 @@ else:
             shopping_item, caption="Potential purchase", width=300
         )
 
-        # Ask users to select the clothing category
-        # Categories help identify the type of item being evaluated
         shopping_label = st.selectbox("Select a category", 
                                       ["Top", "Bottom", "Shoes", "Outerwear", "Accessory"],
                                       key = "shopping_category"
@@ -313,7 +283,7 @@ else:
             key="shopping_description"
         )
 
-        # Allow users to enter the item;s price if they know it
+        # Allow users to enter the item's price if they know it
         # The price will eventually be used to calculate cost per outfit
         clothing_price = st.number_input(
             "Price of the item ($)",
@@ -354,6 +324,7 @@ else:
                 width = 300
             )
 
+    # ----------Purchase Evaluation----------
     # Evaluate how well a potential purchase matches clothing
     # items that the user already owns        
     if st.button("Evaluate Item", key="evaluate_shopping"):
@@ -362,12 +333,11 @@ else:
         if shopping_item is None:
             st.warning("Upload an image first.")
         
-        # Require a description for TF-IDF text feature extraction
         elif not shopping_description.strip():
             st.warning("Enter a clothing description.")
         
-        # The user must have clothing in their wardrobes
-        # before compatiblility comparisons can be performed
+            # The user must have clothing in their wardrobes
+            # before compatiblility comparisons can be performed
         elif len(st.session_state.get("closet", [])) == 0:
             st.warning("Add clothing to your closet first!")
         else:
@@ -381,28 +351,27 @@ else:
             ).convert("RGB")
 
             with st.spinner("Analyzing the shopping item. Please wait..."):
-                # Extract image features with ResNet-50 and text
-                # features with TF-IDF for the potential purchase
+                """ Extract image features with ResNet-50 and text
+                    features with TF-IDF for the potential purchase """
                 shopping_features = featurize_photo(
                     shopping_image,
                     shopping_description
                 )
             st.success("Shopping item features extracted successfully!")
 
-            # Store each wardrobe item and its predicted compatibility
-            # score with the potential purchase
+            # ----------Compatibility Ranking----------
             compatibility_results = []
 
-            # Compare the shopping item against every clothing item
-            # that already has extracted ML features
+            """ Compare the shopping item against every clothing item
+                that already has extracted ML features """
             for item in st.session_state.closet:
 
                 # Skip items without image and text features
                 if "features" not in item:
                     continue
 
-                # Use the trained compatibility model to predict
-                # how well the shopping item matches this wardrobe item
+                """ Use the trained compatibility model to predict
+                    how well the shopping item matches this wardrobe item"""
                 score = predict_compatibility(
                     shopping_features,
                     item["features"]
@@ -414,8 +383,8 @@ else:
                     "score": score
                 })
 
-            # Rank wardrobe items from highest to lowest
-            # predicted compatibility score    
+            """ Rank wardrobe items from highest to lowest
+                predicted compatibility score  """  
             compatibility_results.sort(
                 key = lambda result: result["score"],
                 reverse = True
@@ -423,16 +392,17 @@ else:
             shopping_features = featurize_photo(
                 shopping_image, shopping_description
             )
-
+            
+            # ----------Purchase Evaluation Results----------
             st.write("Versatility Score")
             st.info("PLACE HOLDER")
 
 
-            # Display wardrobe items ranked by their predicted
-            # compatibility with the potential purchase
+            """ Display wardrobe items ranked by their predicted
+                compatibility with the potential purchase """
             st.write("Best Matching Items")
             if len(compatibility_results) == 0:
-                st.info("No Clothing items available for comparioson.")
+                st.info("No Clothing items available for comparison.")
             else:
                 # Arrange the matching items in three columns
                 columns = st.columns(3)
