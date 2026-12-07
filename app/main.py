@@ -1,10 +1,12 @@
 # ----------Imports and Application Setup----------
 import streamlit as st
+import numpy as np
 from rembg import remove
 from PIL import Image
 from io import BytesIO
 from app.photo_features import featurize_photo
 from ml.compatibility import predict_compatibility
+from recommender.recommendation_service import (generate_recommendations, evaluate_potential_purchases)
 
 # ----------Streamlit Page Configuration----------
 st.set_page_config(page_title="Closet Compatibility Recommender", page_icon="👕")
@@ -13,6 +15,7 @@ st.caption("AI outfit recommendations using items you already own")
 mode = st.sidebar.radio("Mode", ["My Closet", "Should I Buy This?"])
 
 # ----------Background Removal----------
+# Cache U2-Net so the model is loaded once per Streamlit sessions
 @st.cache_resource
 def load_bg_remover():
     from rembg import new_session
@@ -31,12 +34,51 @@ def remove_bg(image_bytes):
     # RGBA preserves transparency using an alpha channel
     return Image.open(BytesIO(processed_bytes)).convert("RGBA")
 
+
+# ----------Recommender Data Preparation----------
+# Convert uploaded wardrobe items to the feature-vector format required by the search service
+# Top, Bottom, and Shoes
+def prepare_recommender_wardrobe(closet):
+    recommender_wardrobe=[]
+    supported_categories = {"Top", "Bottom", "Shoes"}
+
+    for index, item in enumerate(closet):
+        if item["category"] not in supported_categories:
+            continue
+
+        recommender_item = {
+            "item_id": str(index),
+            "title": item["description"],
+            "category": item["category"].lower(),
+            "image": item["features"]["image"],
+            "text": item["features"]["text"]
+        }
+
+        recommender_wardrobe.append(recommender_item)
+    return recommender_wardrobe
+
+# ----------Clothing Image Similarity----------
+# It calculates cosine similarity between two image feature vectors = A*B/||A|| ||B||
+# A higher score indicates that the two image representations are more similar
+def calculate_image_similarity(features_a, features_b):
+    vector_a = np.asarray(features_a, dtype=np.float32)
+    vector_b = np.asarray(features_b, dtype=np.float32)
+
+    norm_a = np.linalg.norm(vector_a)
+    norm_b = np.linalg.norm(vector_b)
+
+    if norm_a == 0 or norm_b == 0:
+        return 0.0
+
+    similarity = np.dot(vector_a, vector_b)/(norm_a * norm_b)
+    return float(np.clip(similarity, -1.0, 1.0))
+
 # ----------My Closet----------
 if mode == "My Closet":
     # Initialize user's wardrobe as empty
     # Streamlit session_state preserves the list across reruns,
     # but the items are not permanently saved to a database
-    # Session state keeps wardrobe items available between reruns, not permanetly
+    # Preserve uploaded clothing across reruns in the current Streamlit session (not permanent storage)
     if "closet" not in st.session_state:
         st.session_state.closet = []
     
@@ -212,9 +254,7 @@ if mode == "My Closet":
     # ----------Clothing Compatibility Checker---------- 
     st.subheader("Check For Clothing Compatibility")
 
-# ----------Build an Outfit (UI Only - Search algorithm not integrated)
-    """ Build an Outfit allows users to select an exisiting clothing item
-        as the starting point for future outfit recommendations """
+# ----------Build an Outfit----------
     st.subheader("Build an outfit")
 
     # User must have at least one clothing item in their wardrobe
@@ -246,19 +286,79 @@ if mode == "My Closet":
         )
 
         if st.button("Generate Outfits"):
-            st.info(
-                "Outfit-search algorithm yet to be integrated"
+            # Convert the current closet to th recommender format before validating required categories
+            recommender_wardrobe = prepare_recommender_wardrobe(
+                st.session_state.closet
             )
+
+            required_categories ={"top", "bottom", "shoes"}
+            available_categories = {
+                item["category"]
+                for item in recommender_wardrobe
+            }
+
+            if not required_categories. issubset(available_categories):
+                st.warning(
+                    "Please add at least one Top, Bottom, Shoes"
+                    "item before generating outfits."
+                )
+            else:
+                st.success("Your wardrobe is ready for outfit generation!")
+
+                # ----------Generate Outfits Around Selected Item----------
+                selected_id = str(selected_index)
+                selected_category = selected_item["category"].lower()
+
+                if selected_category not in {"top", "bottom", "shoes"}:
+                    st.warning(
+                        "Outfit generation currently supports Top, Bottom, and Shoes only."
+                    )
+                # Restrict the selected item's category to that excat item so every outfin contains it    
+                else:
+                    filtered_wardrobe = [
+                        item for item in recommender_wardrobe
+                        if item["category"] != selected_category
+                        or item["item_id"] == selected_id
+                    ]
+                    with st.spinner("Generating outfit recommendations..."):
+                        # Rank complete outfits using beam-search service
+                        results = generate_recommendations(
+                            filtered_wardrobe,
+                            top_k=3,
+                            beam_width=50,
+                            method="beam"
+                        )
+                
+                    st.write("Recommendations generated:", results["recommendation_count"])
+
+                    # ----------Displayed Ranked Outfits----------
+                    for rank, recommendation in enumerate (results["recommendations"], start=1):
+                        st.subheader(f"Recommended Outfit #{rank}")
+                        st.metric(
+                            "Predicted Compatibility",
+                            f"{recommendation['score']*100:.2f}%"
+                        )
+
+                        columns = st.columns(3)
+
+                        for index, clothing in enumerate(recommendation["outfit"]):
+                            # Map returned IDs to the original photo bytes in the Streamlit closet
+                            original_index = int(clothing["item_id"])
+                            original_item = st.session_state.closet[original_index]
+
+                            with columns[index]:
+                                #st.write("Image data type: ", type(original_item["image"]))
+                                st.image(original_item["image"], width="stretch")
+                                st.write(original_item["description"])
+                                st.caption(original_item["category"])
 else:
 # ----------Should I Buy This?----------    
-    """ Should I buy This? allows users to evaluate a potential clothing
-        purchase by comparing it with items already in their wardrobe"""
     st.header("Should I Buy This?")
     st.write("Upload a photo of a clothing item you're thinking about buying.")
 
 # ----------Shopping Item Upload and Processing----------
-    """ Allow users to upload a photograph of the potential purchase
-        A unique key distinguishes this uploader from the My Closet uploader"""
+    # Allow users to upload a photograph of the potential purchase
+    # A unique key distinguishes this uploader from the My Closet uploader
     shopping_item = st.file_uploader(
         "Pick a clocthing image", type=["jpg", "jpeg", "png"], key = "shopping_upload"
     )
@@ -358,20 +458,31 @@ else:
                     shopping_description
                 )
             st.success("Shopping item features extracted successfully!")
+            
+            # ----------Prepare Shopping Item for Versatility Evaluation----------
+            # Package the potential purchase for the recommender service without adding it to the closet
+            shopping_candidate = {
+                "item_id":"shopping_candidate",
+                "title": shopping_description,
+                "category": shopping_label.lower(),
+                "image": shopping_features["image"],
+                "text": shopping_features["text"]
+
+            }
 
             # ----------Compatibility Ranking----------
             compatibility_results = []
 
-            """ Compare the shopping item against every clothing item
-                that already has extracted ML features """
+            # Compare the shopping item against every clothing item
+            # that already has extracted ML features 
             for item in st.session_state.closet:
 
                 # Skip items without image and text features
                 if "features" not in item:
                     continue
 
-                """ Use the trained compatibility model to predict
-                    how well the shopping item matches this wardrobe item"""
+                # Use the trained compatibility model to predict
+                # how well the shopping item matches this wardrobe item
                 score = predict_compatibility(
                     shopping_features,
                     item["features"]
@@ -383,8 +494,8 @@ else:
                     "score": score
                 })
 
-            """ Rank wardrobe items from highest to lowest
-                predicted compatibility score  """  
+            # Rank wardrobe items from highest to lowest
+            # predicted compatibility score   
             compatibility_results.sort(
                 key = lambda result: result["score"],
                 reverse = True
@@ -394,10 +505,54 @@ else:
             )
             
             # ----------Purchase Evaluation Results----------
+            # Count possible outfits containing the purchase that meet the 0.50 compatibility threshold
             st.write("Versatility Score")
-            st.info("PLACE HOLDER")
+            supported_categories = {"top", "bottom", "shoes"}
+            if shopping_candidate["category"] not in supported_categories:
+                st.info(
+                    "Versatility scoring currently supports Top, Bottom, and Shoes only."
+                )
+            else:
+                recommender_wardrobe = prepare_recommender_wardrobe(
+                    st.session_state.closet
+                )
 
+                required_categories = (
+                    supported_categories - {shopping_candidate["category"]}
+                )
 
+                available_categories = (
+                    item["category"] for item in recommender_wardrobe
+                )
+
+                if not required_categories.issubset(available_categories):
+                    st.warning(
+                        "Add clothing from the other required categories to calculate versatility"
+                    )
+                else:
+                    with st.spinner("Calculating versatility score..."):
+                        versatility_results = evaluate_potential_purchases(
+                            recommender_wardrobe,
+                            [shopping_candidate],
+                            threshold=0.50,
+                            top_k=3
+                        )
+                    ranking = versatility_results["rankings"][0]
+                    
+                    st.metric(
+                        "Versatility Score",
+                        f"{ranking['versatility_score']:.2f}%"
+                    )
+
+                    st.write(
+                        "Compatible outfits:",
+                        ranking["compatible_count"]
+                    )
+
+                    st.write(
+                        "Total possible outfits:",
+                        ranking["total_outfits"]
+                    )
             """ Display wardrobe items ranked by their predicted
                 compatibility with the potential purchase """
             st.write("Best Matching Items")
@@ -423,9 +578,85 @@ else:
                             f"{score * 100:.2f}%"
                         )
 
+            # ----------Similar Clothing Items Already Owned----------
+            
+            # Compares the potential purchase against exisiting clothing
+            # in the same category, using the ResNet-50
             st.write("Similar clothing items already owned")
-            st.info("PLACE HOLDER")
+            similar_items = []
+            for item in st.session_state.closet:
 
+                # Compare only clothing from the same category
+                if item["category"].lower() != shopping_candidate["category"]:
+                    continue
+                if "features" not in item:
+                    continue
+                similarity = calculate_image_similarity(
+                    shopping_features["image"],
+                    item["features"]["image"]
+                )
+
+                similar_items.append({
+                    "item": item,
+                    "similarity": similarity
+                })
+
+            similar_items.sort(
+                key=lambda result: result["similarity"],
+                reverse= True
+            )
+
+            if not similar_items:
+                st.info("You don't currently own clothing in this category.")
+            else:
+                columns = st.columns(3)
+                for index, result in enumerate(similar_items[:3]):
+                    item = result["item"]
+
+                    with columns[index]:
+                        st.image(item["image"], width="stretch")
+                        st.write(item["description"])
+                        st.metric(
+                            "Visual Similarity",
+                            f"{result['similarity'] * 100:.2f}%"
+                        )
+
+
+            # ----------Cost Per Compatible Outfit----------
+            # Divide the purchase price by the number of compatible complete outfits. Avoid divison by zero
             if clothing_price is not None:
-                st.write("Cost Per Outfit")
-                st.info("PLACE HOLDER")
+                    st.subheader("Cost Per Outfit")
+                    cost_wardrobe = prepare_recommender_wardrobe(
+                        st.session_state.closet
+                    )
+
+                    cost_available_categories = {
+                        item["category"]
+                        for item in cost_wardrobe
+                    }
+
+                    cost_required_categories = (
+                        {"top", "bottom", "shoes"} - {shopping_candidate["category"]}
+                    )
+                    
+                    if shopping_candidate["category"] not in {"top", "bottom", "shoes"}:
+                        st.info(
+                            "Cost Per Outfit currently supports Top, Bottom, and Shoes only."
+                        )
+                       
+                    elif not cost_required_categories.issubset(cost_available_categories):
+                        st.info(
+                            "Add clothing from the other required categories to calculate Cost Per Outfit"
+                        )
+                    else:
+                        compatible_count = ranking["compatible_count"]
+                        if compatible_count > 0:
+                            cost_per_outfit = clothing_price/compatible_count
+                            st.metric(
+                                "Cost Per Compatible Outfit",
+                                f"${cost_per_outfit:.2f}"
+                            )
+                        else:
+                            st.info(
+                                "No compatible outfits were found, so Cost Per Outfit cannot be calculated."
+                            )
