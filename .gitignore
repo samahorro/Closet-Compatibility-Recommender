@@ -24,3 +24,7 @@ data/processed/
 ml/models/*
 !ml/models/.gitkeep
 *.joblib
+
+# Small trained model files are committed so the app runs after cloning
+!ml/models/compat_model.joblib
+!ml/models/image_pca.joblib
